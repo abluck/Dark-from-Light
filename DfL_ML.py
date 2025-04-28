@@ -4,6 +4,10 @@
 #              #
 ################
 
+import joblib
+import numpy as np
+from astropy.cosmology import FlatLambdaCDM
+from astropy.io import ascii, fits
 
 # Define main running function for DfL_ML:
 
@@ -15,7 +19,7 @@ def run_DfL_ML(
     cosmology=(70, 0.3),
     model="HYBRID",
     mu=0.6,
-    verbose="True",
+    verbose="True",  # PAK: bools
     testing="False",
     tol=0.05,
     run_lim=10,
@@ -23,15 +27,7 @@ def run_DfL_ML(
     N_MC=100,
     err_type=None,
 ):
-    # god
-
-    # Import Libraries:
-
-    import joblib
-    import numpy as np
-    from astropy.cosmology import FlatLambdaCDM
-    from astropy.io import ascii, fits
-
+    ## JMP: separate data loading function
     # ACCESS INPUT DATA:
 
     path = input_data_path
@@ -103,6 +99,9 @@ def run_DfL_ML(
             csflag = csflag[mask]
 
     # DEFINE COSMOLOGY & CONSTANTS:
+    ## JMP: replace with astropy.constants
+    ## H0 as separate variable
+    ## Om0 as separate variable
 
     bigG = 6.6743e-11  # log Nm^2/Kg^2
     speed_of_light = 2.998e5  # km/s
@@ -116,10 +115,16 @@ def run_DfL_ML(
     Ol0 = 1 - Om0
 
     # Define Hubble Parameter H(z):
+    ## JMP: first off, there already exist functions in astropy to calculate H(z)
+    ## JMP: second, one can use astropy units to convert between km/s/Mpc and s^-1
     H_z = H0 * np.sqrt(Om0 * (1 + Z_SPEC) ** 3 + Ol0)  # km/s/Mpc
     H_z = H_z / 3.086e19  # s^(-1)
 
     # Determine D_A(z), D_L(z) & D_c(z):
+    ## JMP: again, astropy has functions to calculate D_A(z), D_L(z) and D_c(z)
+    ## JMP: and it's also a bit confusing why Asa chooses to use already existing
+    ## JMP: functionality at random. Especially when he didn't test for performance
+    ## JMP: differences between the astropy functions and his own implementation
     cosmo = FlatLambdaCDM(H0=H0, Om0=Om0)
     DA = np.asarray(cosmo.angular_diameter_distance(Z_SPEC))  # Mpc/rad
     DA = DA * 17.4533  # kpc/deg
@@ -127,6 +132,7 @@ def run_DfL_ML(
     DC = np.asarray(cosmo.comoving_distance(Z_SPEC))  # Mpc  # noqa: F841
 
     # SELECT SIMULATION:
+    ## JMP: Asa uses joblib to save and load his pretrained models
 
     if (model == "EAGLE") | (model == "TNG"):
         my_sim = model
@@ -180,8 +186,8 @@ def run_DfL_ML(
 
     PDF_binsize = (15 - 11) / 0.05  # noqa: F841
     convergence_limit = tol
-    run_limit = run_lim
-    N_MC = N_MC
+    run_limit = run_lim  ## JMP: why?
+    N_MC = N_MC  ## JMP: why?
 
     ##################################
     #                                #
@@ -192,14 +198,16 @@ def run_DfL_ML(
     # While there are galaxies not sorted into groups...
 
     while Ngal_to_fit > 0:
-        groupID = groupID + 1
+        groupID = groupID + 1  ## JMP: this is a bit odd, why start group ID at 1?
 
         if verbose == "True":
             print("Running Group: ", groupID)
 
         # Remove known groups from loop:
 
-        mask_to_fit = GID_pred == -999
+        mask_to_fit = (
+            GID_pred == -999
+        )  ## JMP: that a good typing practice? Read confusing at first
 
         gGAL_ID = GAL_ID[mask_to_fit]
         gRA = RA[mask_to_fit]
@@ -208,6 +216,7 @@ def run_DfL_ML(
         gSTELLAR_MASS = STELLAR_MASS[mask_to_fit]
         gDA = DA[mask_to_fit]
 
+        ## JMP: we have to do something about those extra if statements. Unnecessary
         if err_type == "Point":
             gSMerr = SMerr[mask_to_fit]
 
@@ -223,11 +232,15 @@ def run_DfL_ML(
 
         # Identify Most Mass Galaxy (MMG) remaining in sample:
 
+        ## JMP: NO. That's a ~9GB array for a 1e9 galaxy dataset.
+        ## JMP: argmax instead
         ids = gSTELLAR_MASS.argsort()
         MMG_ID = gGAL_ID[ids[::-1]][0]
 
         # Extract Properties of MMG:
-        MMG_GAL_ID = gGAL_ID[gGAL_ID == MMG_ID][0]
+        MMG_GAL_ID = gGAL_ID[gGAL_ID == MMG_ID][
+            0
+        ]  ## JMP: why the double indexing? PAK: unsafe reshape
         MMG_RA = gRA[gGAL_ID == MMG_ID][0]
         MMG_DEC = gDEC[gGAL_ID == MMG_ID][0]
         MMG_Z_SPEC = gZ_SPEC[gGAL_ID == MMG_ID][0]
@@ -326,7 +339,9 @@ def run_DfL_ML(
             )  # log(K)
 
             # Extract Group Info:
-
+            ## JMP: shouldn't we just translate angular+redshift sky coordinates into cartesian
+            ## JMP: in comoving coordinates and then build a KDTree?
+            ## JMP: this way we'll be O(NlogN) instead of O(N^2).
             # Construct angular distance to each galaxy from MMG (Haversine Formula):
             ang_sep = 2 * np.arcsin(
                 np.sqrt(
@@ -343,11 +358,13 @@ def run_DfL_ML(
             dist2D = ang_sep * MMG_DA  # kpc (phys)
 
             # Constrct absolute radial velocity difference between each galaxy and the MMG:
+
             vel_diff = np.abs(
                 speed_of_light * (MMG_Z_SPEC - Z_SPEC) / (1 + (MMG_Z_SPEC + Z_SPEC) / 2)
             )  # |km/s|
 
             # Define group members as those within 1R_200 and 1V_200, not already placed in another group:
+            ## JMP: ask Asa if we need separate conditions on RA, DEC and redshift.
             group_mask = (
                 (dist2D <= 1 * R_group) & (vel_diff <= 1 * V_vir) & (GID_pred == -999)
             )
