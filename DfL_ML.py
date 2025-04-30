@@ -34,46 +34,44 @@ def run_DfL_ML(
     path = input_data_path
 
     if data_type == "ascii":
-        cat = ascii.read(path)
+        with ascii.read(path) as cat:
+            GAL_ID = np.asarray(cat["GAL_ID"])  # INT ID
+            Z_SPEC = np.asarray(cat["Z_SPEC"])  # UNITLESS
+            RA = np.asarray(cat["RA"])  # Deg
+            DEC = np.asarray(cat["DEC"])  # Deg
+            STELLAR_MASS = np.asarray(cat["STELLAR_MASS"])  # LOG(Msun)
 
-        GAL_ID = np.asarray(cat["GAL_ID"])  # INT ID
-        Z_SPEC = np.asarray(cat["Z_SPEC"])  # UNITLESS
-        RA = np.asarray(cat["RA"])  # Deg
-        DEC = np.asarray(cat["DEC"])  # Deg
-        STELLAR_MASS = np.asarray(cat["STELLAR_MASS"])  # LOG(Msun)
-
-        if err_type == "Point":
-            SMerr = np.asarray(
-                cat["STELLAR_MASS_ERROR"]
-            )  # Can be point value or PDF 2D array [LOG(Msun)]
-            # If 2D -- arr[0,:] = M* values; arr[1,:] = prob
-        if testing == "True":
-            # NOT REQUIRED (FOR TESTING ONLY):
-            HALO_MASS = np.asarray(cat["HALO_MASS"])  # LOG(Msun)
-            csflag = np.asarray(cat["csflag"])  # INT FLAG
+            if err_type == "Point":
+                SMerr = np.asarray(
+                    cat["STELLAR_MASS_ERROR"]
+                )  # Can be point value or PDF 2D array [LOG(Msun)]
+                # If 2D -- arr[0,:] = M* values; arr[1,:] = prob
+            if testing == "True":
+                # NOT REQUIRED (FOR TESTING ONLY):
+                HALO_MASS = np.asarray(cat["HALO_MASS"])  # LOG(Msun)
+                csflag = np.asarray(cat["csflag"])  # INT FLAG
 
     if data_type == "fits":
-        cat = fits.open(path)[1].data
+        with fits.open(path)[1].data as cat:
+            GAL_ID = cat.field("GAL_ID")  # INT
+            Z_SPEC = cat.field("Z_SPEC")  # UNITLESS
+            RA = cat.field("RA")  # Deg
+            DEC = cat.field("DEC")  # Deg
+            STELLAR_MASS = cat.field("STELLAR_MASS")  # LOG(Msun)
 
-        GAL_ID = cat.field("GAL_ID")  # INT
-        Z_SPEC = cat.field("Z_SPEC")  # UNITLESS
-        RA = cat.field("RA")  # Deg
-        DEC = cat.field("DEC")  # Deg
-        STELLAR_MASS = cat.field("STELLAR_MASS")  # LOG(Msun)
+            if err_type == "Point":
+                SMerr = cat.field(
+                    "STELLAR_MASS_ERROR"
+                )  # Can be point value or PDF array [LOG(Msun)]
+                # If 2D -- arr[0,:] = M* values; arr[1,:] = prob
+            if err_type == "PDF":
+                SME_val = cat.field("STELLAR_MASS_VALUES")
+                SME_prob = cat.field("STELLAR_MASS_PROBABILITY")
 
-        if err_type == "Point":
-            SMerr = cat.field(
-                "STELLAR_MASS_ERROR"
-            )  # Can be point value or PDF array [LOG(Msun)]
-            # If 2D -- arr[0,:] = M* values; arr[1,:] = prob
-        if err_type == "PDF":
-            SME_val = cat.field("STELLAR_MASS_VALUES")
-            SME_prob = cat.field("STELLAR_MASS_PROBABILITY")
-
-        if testing == "True":
-            # NOT REQUIRED (FOR TESTING ONLY):
-            HALO_MASS = cat.field("HALO_MASS")  # LOG(Msun)
-            csflag = cat.field("csflag")  # INT FLAG`
+            if testing == "True":
+                # NOT REQUIRED (FOR TESTING ONLY):
+                HALO_MASS = cat.field("HALO_MASS")  # LOG(Msun)
+                csflag = cat.field("csflag")  # INT FLAG`
 
     # Apply redshift cut:
 
