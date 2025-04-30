@@ -42,6 +42,10 @@ def generate_test_input(size: int = 100, seed: int = 42):
             test_hdu.writeto(f"tests/test_in_{suff}.fits", overwrite=True)
             print(f"tests/test_in_{suff}.fits written")
 
+            if suff == "POINT":
+                test_hdu.writeto("tests/test_in_None.fits", overwrite=True)
+                print("tests/test_in_None.fits written")
+
 
 def generate_test_output(seed: int = 42):
     # Generate test output for different combinations
@@ -51,30 +55,20 @@ def generate_test_output(seed: int = 42):
 
     for model in ["HYBRID", "EAGLE", "TNG"]:
         for err_type in [None, "Point", "PDF"]:
+            inname = f"tests/test_in_{err_type}.fits"
             outname = f"tests/test_out_{model}_{err_type}.fits"
 
-            if err_type == "PDF":
-                with warnings.catch_warnings(record=True) as captured:
-                    run_DfL_ML(
-                        "tests/test_in_PDF.fits",
-                        outname,
-                        seed=seed,
-                        model=model,
-                        err_type=err_type,
-                        verbose=False,
-                    )
-                    print(f"Warnings: {len(captured)} ", [c.message for c in captured])
-            else:
-                with warnings.catch_warnings(record=True) as captured:
-                    run_DfL_ML(
-                        "tests/test_in_POINT.fits",
-                        outname,
-                        seed=seed,
-                        model=model,
-                        err_type=err_type,
-                        verbose=False,
-                    )
-                    print(f"Warnings: {len(captured)} ", [c.message for c in captured])
+            print(f"Running DfL_ML with model {model} and err_type {err_type}")
+            with warnings.catch_warnings(record=True) as captured:
+                run_DfL_ML(
+                    inname,
+                    outname,
+                    seed=seed,
+                    model=model,
+                    err_type=err_type,
+                    verbose=False,
+                )
+                print(f"Warnings: {len(captured)} ", [c.message for c in captured])
 
             print(f"{outname} written")
 
