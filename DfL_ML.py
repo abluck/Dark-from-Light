@@ -52,7 +52,9 @@ def run_DfL_ML(
                 csflag = np.asarray(cat["csflag"])  # INT FLAG
 
     if data_type == "fits":
-        with fits.open(path)[1].data as cat:
+        with fits.open(path) as cat_hdu:
+            cat = cat_hdu[1].data
+
             GAL_ID = cat.field("GAL_ID")  # INT
             Z_SPEC = cat.field("Z_SPEC")  # UNITLESS
             RA = cat.field("RA")  # Deg
