@@ -15,6 +15,7 @@ from astropy.io import ascii, fits
 def run_DfL_ML(
     input_data_path,
     output_data_path,
+    seed: int,
     data_type="fits",
     cosmology=(70, 0.3),
     model="HYBRID",
@@ -29,7 +30,7 @@ def run_DfL_ML(
 ):
     ## JMP: separate data loading function
     # ACCESS INPUT DATA:
-
+    rng = np.random.default_rng(seed)
     path = input_data_path
 
     if data_type == "ascii":
@@ -395,8 +396,8 @@ def run_DfL_ML(
                 GTM_err = (GTM_err_p + GTM_err_n) / 2
 
                 # MC Analysis of stellar mass -> halo mass errors:
-                GTM_input = np.random.normal(GTM_est, GTM_err, N_MC)
-                cTM_input = np.random.normal(MMG_STELLAR_MASS, MMG_SMerr, N_MC)
+                GTM_input = rng.normal(GTM_est, GTM_err, N_MC)
+                cTM_input = rng.normal(MMG_STELLAR_MASS, MMG_SMerr, N_MC)
 
                 """
                 # Useful Test:
@@ -410,7 +411,7 @@ def run_DfL_ML(
                 prob = MMG_SME_prob
                 prob = prob / np.sum(prob)
 
-                cTM_input = np.random.choice(val, size=N_MC, p=prob)
+                cTM_input = rng.choice(val, size=N_MC, p=prob)
 
                 GTM_input = np.zeros(N_MC)
 
@@ -418,8 +419,7 @@ def run_DfL_ML(
                     PDF_val = SME_val[group_mask][i, :]
                     PDF_prob = SME_prob[group_mask][i, :]
                     GTM_input = np.log10(
-                        10**GTM_input
-                        + 10 ** np.random.choice(PDF_val, size=N_MC, p=PDF_prob)
+                        10**GTM_input + 10 ** rng.choice(PDF_val, size=N_MC, p=PDF_prob)
                     )
 
             # SET RF INPUT:
