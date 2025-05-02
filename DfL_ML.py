@@ -382,10 +382,13 @@ def run_DfL_ML(
 
             elif err_type == "Point":
                 # Propegate SMerr to group SMerr:
+                ## AFLB: positive error in linear units
+                ## AFLB: all good for positive errors. Do the same for negative errors
                 group_err_lin_list = (
                     10 ** (STELLAR_MASS[group_mask] + SMerr[group_mask])
                     - 10 ** (STELLAR_MASS[group_mask])
                 )
+
                 group_err_lin = np.sqrt(np.sum(group_err_lin_list) ** 2)
                 GTM_err_p = np.log10(10**GTM_est + group_err_lin) - np.log10(
                     10**GTM_est
@@ -409,8 +412,12 @@ def run_DfL_ML(
             elif err_type == "PDF":
                 val = MMG_SME_val
                 prob = MMG_SME_prob
+
+                ## AFLB: checking to make sure that it's interpretable as a PDF
+                ## Catch as an error at runtime?
                 prob = prob / np.sum(prob)
 
+                ## JMP: replace with inverse sampling
                 cTM_input = rng.choice(val, size=N_MC, p=prob)
 
                 GTM_input = np.zeros(N_MC)
@@ -418,11 +425,16 @@ def run_DfL_ML(
                 for i in range(len(Z_SPEC[group_mask])):
                     PDF_val = SME_val[group_mask][i, :]
                     PDF_prob = SME_prob[group_mask][i, :]
+
+                    ## JMP: fix logic (not an error, just clarity)
+                    ## JMP: all stellar masses summed within draws from their PDFs
                     GTM_input = np.log10(
                         10**GTM_input + 10 ** rng.choice(PDF_val, size=N_MC, p=PDF_prob)
                     )
 
             # SET RF INPUT:
+            ## JMP: watch out, depending on err_type switch you have different dtype
+            ## JMP: TYPSETTING!!@!@!@!
             cen_input2[:, 0] = cTM_input
             cen_input2[:, 1] = GTM_input
             cen_input2[:, 2] = cTM_input * 0 + Ng_est
@@ -452,6 +464,7 @@ def run_DfL_ML(
                 sorted_tree_predictions = np.sort(tree_predictions)
                 Ntrees = len(tree_predictions)
 
+                ## JMP: use np.percentile instead of sorting
                 Mh_med = sorted_tree_predictions[int(0.5 * Ntrees)]
                 Mh_up = sorted_tree_predictions[int(0.84 * Ntrees)]
                 Mh_low = sorted_tree_predictions[int(0.16 * Ntrees)]
@@ -459,6 +472,7 @@ def run_DfL_ML(
                 Mh_llow = sorted_tree_predictions[int(0.025 * Ntrees)]
 
                 # Compute PDF:
+                ## JMP: from percentiles
                 PDF_bins = np.arange(11, 15.01, 0.05)  # 80 bins
                 PDF_counts, PDF_bin_edges = np.histogram(
                     tree_predictions, bins=PDF_bins
