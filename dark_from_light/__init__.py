@@ -9,6 +9,7 @@ import numpy as np
 from astropy.cosmology import FlatLambdaCDM
 from astropy.io import ascii, fits
 
+
 # Define main running function for DfL_ML:
 
 
@@ -340,7 +341,8 @@ def run_DfL_ML(
             )  # log(K)
 
             # Extract Group Info:
-            ## JMP: shouldn't we just translate angular+redshift sky coordinates into cartesian
+            ## JMP: shouldn't we just translate angular+redshift sky coordinates
+            # into cartesian
             ## JMP: in comoving coordinates and then build a KDTree?
             ## JMP: this way we'll be O(NlogN) instead of O(N^2).
             # Construct angular distance to each galaxy from MMG (Haversine Formula):
@@ -358,13 +360,15 @@ def run_DfL_ML(
             # Convert to Physical kpc with DA(z):
             dist2D = ang_sep * MMG_DA  # kpc (phys)
 
-            # Constrct absolute radial velocity difference between each galaxy and the MMG:
+            # Constrct absolute radial velocity difference between
+            # each galaxy and the MMG:
 
             vel_diff = np.abs(
                 speed_of_light * (MMG_Z_SPEC - Z_SPEC) / (1 + (MMG_Z_SPEC + Z_SPEC) / 2)
             )  # |km/s|
 
-            # Define group members as those within 1R_200 and 1V_200, not already placed in another group:
+            # Define group members as those within 1R_200 and 1V_200,
+            # not already placed in another group:
             ## JMP: ask Asa if we need separate conditions on RA, DEC and redshift.
             group_mask = (
                 (dist2D <= 1 * R_group) & (vel_diff <= 1 * V_vir) & (GID_pred == -999)
@@ -406,7 +410,8 @@ def run_DfL_ML(
                 # Useful Test:
                 if(Ng_est > 5):
                     print('TEST 1 : ', GTM_est, np.mean(GTM_input), np.std(GTM_input))
-                    print('TEST 2 : ', MMG_STELLAR_MASS, np.mean(cTM_input), np.std(cTM_input))
+                    print('TEST 2 : ', MMG_STELLAR_MASS, np.mean(cTM_input), 
+                                        np.std(cTM_input))
                 """
 
             elif err_type == "PDF":
@@ -579,7 +584,8 @@ def run_DfL_ML(
             speed_of_light * (MMG_Z_SPEC - Z_SPEC) / (1 + (MMG_Z_SPEC + Z_SPEC) / 2)
         )  # |km/s|
 
-        # Define core group members as D < 1R_200; DV < 1V_200; that are not already set in a group:
+        # Define core group members as D < 1R_200; DV < 1V_200;
+        # that are not already set in a group:
         group_mask = (
             (dist2D <= 1 * R_group_final)
             & (vel_diff <= 1 * V_vir_final)
@@ -604,7 +610,8 @@ def run_DfL_ML(
         Mh_errpp[group_mask] = Mh_uup_final - Mh_med_final
         Mh_errnn[group_mask] = Mh_med_final - Mh_llow_final
 
-        # Add buffer of potential satellites/ ambiguous region (D < 2R_200; DV < 2V-200):
+        # Add buffer of potential satellites/ ambiguous region
+        # (D < 2R_200; DV < 2V-200):
 
         ext_group_mask = (
             (dist2D > 1 * R_group_final)
