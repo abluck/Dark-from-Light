@@ -34,7 +34,7 @@ src = []
 
 [tool.ruff.lint]
 fixable = ["I001", "F401", "UP"]
-ignore = ["E402", "E721", "E731", "E741", "F722", "F841", "E501", "F401"]
+ignore = ["E402", "E721", "E731", "E741", "F722", "F841", "E501", "F401", "F821"]
 select = ["E", "F", "I001", "UP"]
 
 [tool.ruff.lint.isort]

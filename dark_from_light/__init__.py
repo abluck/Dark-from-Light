@@ -263,6 +263,73 @@ def calculate_velocity_difference(
     ) * c.c.to("km/s")
 
 
+def _group_regression_input_noerror(
+    mmg_data: dict[str, np.ndarray],
+    group_count_estimate: int,
+    group_total_mass_estimate: float,
+    num_montecarlo: int,
+) -> Float[np.ndarray, "num_montecarlo 4"]:
+    """Generates the input for the group regression model without error on mass
+
+    Parameters
+    ----------
+    mmg_data : dict[str, np.ndarray]
+        Data fields for the most massive galaxy (MMG)
+    group_count_estimate : int
+        Estimated number of galaxies in the group
+    group_total_mass_estimate : float
+        Estimated total stellar mass of the group
+    num_montecarlo : int
+        Number of Monte Carlo samples to generate
+    """
+    out = np.zeros((num_montecarlo, 4))
+    out[:, 0] = mmg_data["STELLAR_MASS"]
+    out[:, 1] = group_total_mass_estimate
+    out[:, 2] = group_count_estimate
+    out[:, 3] = mmg_data["Z_SPEC"]
+
+    return out
+
+
+# def _group_regression_input_pointerror(mmg_data: dict[str, np.ndarray], group_data: dict[str, np.ndarray],
+#                                       group_count_estimate: int, group_total_mass_estimate: float,
+#                                       num_montecarlo: int) -> Float[np.ndarray, "num_montecarlo 4"]:
+
+#     group_err_lin_list = (
+#                     10 ** (STELLAR_MASS[group_mask] + SMerr[group_mask])
+#                     - 10 ** (STELLAR_MASS[group_mask])
+#                 )
+
+#                 group_err_lin = np.sqrt(np.sum(group_err_lin_list) ** 2)
+#                 GTM_err_p = np.log10(10**GTM_est + group_err_lin) - np.log10(
+#                     10**GTM_est
+#                 )
+#                 GTM_err_n = np.log10(10**GTM_est) - np.log10(
+#                     10**GTM_est - group_err_lin
+#                 )
+#                 GTM_err = (GTM_err_p + GTM_err_n) / 2
+
+#                 # MC Analysis of stellar mass -> halo mass errors:
+#                 GTM_input = rng.normal(GTM_est, GTM_err, N_MC)
+#                 cTM_input = rng.normal(MMG_STELLAR_MASS, MMG_SMerr, N_MC)
+
+
+def get_group_regression_input(
+    mmg_data: dict[str, np.ndarray],
+    group_data: dict[str, np.ndarray],
+    group_count_estimate: int,
+    group_total_mass_estimate: float,
+    include_error: bool,
+    num_montecarlo: int,
+) -> Float[np.ndarray, "num_montecarlo 2"]:
+    if include_error:
+        (...)
+    else:
+        return _group_regression_input_noerror(
+            mmg_data, group_count_estimate, group_total_mass_estimate, num_montecarlo
+        )
+
+
 def main(
     input_data_path: str,
     output_data_path: str,
@@ -339,10 +406,10 @@ def main(
         mmg_info = {key: value[mmg_idx] for key, value in data.items()}
 
         # Stage 1: Estimate halo mass from central stellar mass
-        regression_input = np.array(
+        central_regression_input = np.array(
             [mmg_info["STELLAR_MASS"], mmg_info["Z_SPEC"]]
         ).reshape(1, 2)
-        mhalo_estimate_central = model.predict(regression_input, "central")
+        mhalo_estimate_central = model.predict(central_regression_input, "central")
 
         # Stage 2: group regression
         # Prep for SECOND STAGE -- Group Regression:
@@ -393,8 +460,12 @@ def main(
                 np.power(10, data["STELLAR_MASS"][group_idx].sum())
             )
 
-        #     if include_error:
-        #         # MC Analysis of stellar mass -> halo mass errors (optional)
+            if include_error:
+                # MC Analysis of stellar mass -> halo mass errors (optional)
+                (...)
+
+            group_regression_input = np.zeros((num_montecarlo, 4))
+            group_regression_input[:, 0] = central_total_mass
 
         #         if err_type is None:
         #             cTM_input = MMG_STELLAR_MASS
