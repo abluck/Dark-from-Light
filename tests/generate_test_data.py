@@ -2,8 +2,7 @@ import warnings
 
 import numpy as np
 from astropy.io import fits
-
-from DfL_ML import run_DfL_ML
+from dark_from_light import run_DfL_ML
 
 
 def generate_test_input(size: int = 100, seed: int = 42):
