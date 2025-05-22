@@ -1,6 +1,6 @@
 import logging
 import pathlib
-from typing import Literal, TypeVar
+from typing import Literal
 
 import astropy
 import astropy.constants as c
@@ -12,6 +12,9 @@ import numpy as np
 from astropy.units.quantity import Quantity
 from jaxtyping import Float
 from sklearn.ensemble import RandomForestRegressor
+
+from ._group_alloc import _perform_group_regression
+from ._regression import HybridRegressionModel, SingleRegressionModel
 
 
 _logger = logging.getLogger(__name__)
@@ -87,253 +90,10 @@ def apply_redshift_cut(
     )
 
 
-class SingleRegressionModel:
-    """Class to load and manage a single regression model of flavour EAGLE or TNG."""
-
-    central: RandomForestRegressor
-    group: RandomForestRegressor
-
-    def __init__(self, flavour: Literal["EAGLE", "TNG"]):
-        self.flavour = flavour
-        self.central = joblib.load(
-            f"MODELS/RF_reg_model-cen-zall-{self.flavour}-adv.joblib"
-        )
-        self.group = joblib.load(
-            f"MODELS/RF_reg_model-all-zall-{self.flavour}-adv.joblib"
-        )
-
-    def predict(
-        self, x: Float[np.ndarray, " dim"], model_type: Literal["group", "central"]
-    ):
-        if model_type == "central":
-            return self.central.predict(x)
-        elif model_type == "group":
-            return self.group.predict(x)
-        else:
-            raise ValueError(f"Unknown model type: {model_type}")
-
-
-class HybridRegressionModel:
-    """Class to load and manage hybrid regression models (EAGLE+TNG)."""
-
-    central_TNG: RandomForestRegressor
-    central_EAGLE: RandomForestRegressor
-    group_TNG: RandomForestRegressor
-    group_EAGLE: RandomForestRegressor
-
-    def __init__(self):
-        self.central_TNG = joblib.load("MODELS/RF_reg_model-cen-zall-TNG-adv.joblib")
-        self.central_EAGLE = joblib.load(
-            "MODELS/RF_reg_model-cen-zall-EAGLE-adv.joblib"
-        )
-        self.group_TNG = joblib.load("MODELS/RF_reg_model-all-zall-TNG-adv.joblib")
-        self.group_EAGLE = joblib.load("MODELS/RF_reg_model-all-zall-EAGLE-adv.joblib")
-
-    def predict(
-        self, x: Float[np.ndarray, " dim"], model_type: Literal["group", "central"]
-    ):
-        if model_type == "central":
-            pred_eagle = self.central_EAGLE.predict(x)
-            pred_tng = self.central_TNG.predict(x)
-        elif model_type == "group":
-            pred_eagle = self.group_EAGLE.predict(x)
-            pred_tng = self.group_TNG.predict(x)
-        else:
-            raise ValueError(f"Unknown model type: {model_type}")
-        return 0.5 * (pred_eagle + pred_tng)
-
-
-def get_virial_radius(
-    lin_mhalo: Float[Quantity, " dim"],
-    z: Float[np.ndarray, " dim"],
-    cosmo: cosmology.Cosmology,
-) -> Float[Quantity, " dim"]:
-    """Calculates virial radius from halo mass and redshift.
-    Uses the relation R_vir = (G M_h / 100 * H(z)^2)^(1/3).
-
-    Parameters
-    ----------
-    lin_mhalo : Float[np.ndarray, " dim"]
-        Halo mass in units of Msun
-    z : Float[np.ndarray, " dim"]
-        Redshift
-    cosmo : Cosmology
-        Cosmology object for calculating H(z)
-
-    Returns:
-    -------
-    Float[np.ndarray, " dim"]
-        Virial radius in kpc
-    """
-    hubble_param_at_z = cosmo.H(z)
-    out = np.power(
-        np.divide(lin_mhalo * c.G, 100 * hubble_param_at_z**2), 1.0 / 3.0
-    ).to("kpc")
-    assert out.unit == "kpc"
-
-    return out
-
-
-def get_virial_velocity(
-    lin_mhalo: Float[Quantity, " dim"], halo_radius: Float[Quantity, " dim"]
-) -> Float[Quantity, " dim"]:
-    """Calculates virial velocity from halo mass and radius.
-    Uses the relation V_vir = sqrt(G M_h / R_vir).
-
-    Parameters
-    ----------
-    lin_mhalo : Float[Quantity, " dim"]
-        Halo mass in units of Msun
-    halo_radius : Float[Quantity, " dim"]
-        Halo radius in kpc
-
-    Returns
-    -------
-    Float[Quantity, " dim"]
-        Virial velocity in km/s
-    """
-    out = np.sqrt(np.divide(lin_mhalo * c.G, halo_radius)).to("km/s")
-    assert out.unit == "km/s"
-
-    return out
-
-
-def get_virial_temperature(
-    halo_virial_velocity: Float[Quantity, " dim"], mean_molecular_weight: float = 0.6
-) -> Float[Quantity, " dim"]:
-    """Calculates virial temperature from halo mass and radius.
-    Uses the relation T_vir = (mu * m_p * V_vir^2) / (2 * k_B).
-
-    Parameters
-    ----------
-    halo_virial_velocity : Float[Quantity, " dim"]
-        Halo virial velocity in km/s
-    mean_molecular_weight : float, optional
-        Mean molecular weight, by default 0.6
-
-    Returns
-    -------
-    Float[Quantity, " dim"]
-        Virial temperature in K
-    """
-    out = np.divide(
-        mean_molecular_weight * c.m_p * halo_virial_velocity**2, 2 * c.k_B
-    ).to("K")
-    assert out.unit == "K"
-
-    return out
-
-
-def calculate_angular_separation(
-    ra_central: Quantity,
-    dec_central: Quantity,
-    ra: Float[Quantity, " dim"],
-    dec: Float[Quantity, " dim"],
-    angular_diameter_distance: Quantity,
-) -> Float[np.ndarray, " dim"]:
-    """Calculates physical separation between a central galaxy and all other galaxies
-    using the Vincenty formula and angular diameter distance for the central galaxy.
-    """
-    angular_separation = astropy.coordinates.angular_separation(
-        ra_central, dec_central, ra, dec
-    )
-
-    return (angular_separation * angular_diameter_distance).to("kpc")
-
-
-def calculate_velocity_difference(
-    redshift_central: float, redshift: Float[np.ndarray, " dim"]
-) -> Float[np.ndarray, " dim"]:
-    """Calculates the absolute radial velocity difference between a central galaxy and all other galaxies.
-
-    Parameters
-    ----------
-    redshift_central : float
-        Redshift of the central galaxy
-    redshift : Float[np.ndarray, " dim"]
-        Redshift of the other galaxies
-
-    Returns
-    -------
-    Float[np.ndarray, " dim"]
-        Absolute radial velocity difference in km/s
-    """
-    return np.abs(
-        (redshift_central - redshift) / (1 + (redshift_central + redshift) / 2)
-    ) * c.c.to("km/s")
-
-
-def _group_regression_input_noerror(
-    mmg_data: dict[str, np.ndarray],
-    group_count_estimate: int,
-    group_total_mass_estimate: float,
-    num_montecarlo: int,
-) -> Float[np.ndarray, "num_montecarlo 4"]:
-    """Generates the input for the group regression model without error on mass
-
-    Parameters
-    ----------
-    mmg_data : dict[str, np.ndarray]
-        Data fields for the most massive galaxy (MMG)
-    group_count_estimate : int
-        Estimated number of galaxies in the group
-    group_total_mass_estimate : float
-        Estimated total stellar mass of the group
-    num_montecarlo : int
-        Number of Monte Carlo samples to generate
-    """
-    out = np.zeros((num_montecarlo, 4))
-    out[:, 0] = mmg_data["STELLAR_MASS"]
-    out[:, 1] = group_total_mass_estimate
-    out[:, 2] = group_count_estimate
-    out[:, 3] = mmg_data["Z_SPEC"]
-
-    return out
-
-
-# def _group_regression_input_pointerror(mmg_data: dict[str, np.ndarray], group_data: dict[str, np.ndarray],
-#                                       group_count_estimate: int, group_total_mass_estimate: float,
-#                                       num_montecarlo: int) -> Float[np.ndarray, "num_montecarlo 4"]:
-
-#     group_err_lin_list = (
-#                     10 ** (STELLAR_MASS[group_mask] + SMerr[group_mask])
-#                     - 10 ** (STELLAR_MASS[group_mask])
-#                 )
-
-#                 group_err_lin = np.sqrt(np.sum(group_err_lin_list) ** 2)
-#                 GTM_err_p = np.log10(10**GTM_est + group_err_lin) - np.log10(
-#                     10**GTM_est
-#                 )
-#                 GTM_err_n = np.log10(10**GTM_est) - np.log10(
-#                     10**GTM_est - group_err_lin
-#                 )
-#                 GTM_err = (GTM_err_p + GTM_err_n) / 2
-
-#                 # MC Analysis of stellar mass -> halo mass errors:
-#                 GTM_input = rng.normal(GTM_est, GTM_err, N_MC)
-#                 cTM_input = rng.normal(MMG_STELLAR_MASS, MMG_SMerr, N_MC)
-
-
-def get_group_regression_input(
-    mmg_data: dict[str, np.ndarray],
-    group_data: dict[str, np.ndarray],
-    group_count_estimate: int,
-    group_total_mass_estimate: float,
-    include_error: bool,
-    num_montecarlo: int,
-) -> Float[np.ndarray, "num_montecarlo 2"]:
-    if include_error:
-        (...)
-    else:
-        return _group_regression_input_noerror(
-            mmg_data, group_count_estimate, group_total_mass_estimate, num_montecarlo
-        )
-
-
 def main(
     input_data_path: str,
     output_data_path: str,
-    flavour: Literal["HYBRID", "EAGLE", "TNG"],
+    model_type: Literal["HYBRID", "EAGLE", "TNG"],
     seed: int,
     include_error: bool,
     hubble_param0: float = 70.0,
@@ -357,12 +117,12 @@ def main(
     )
 
     # Load the regression model
-    if flavour in ["EAGLE", "TNG"]:
-        model = SingleRegressionModel(flavour)
-    elif flavour == "HYBRID":
+    if model_type in ["EAGLE", "TNG"]:
+        model = SingleRegressionModel(model_type)
+    elif model_type == "HYBRID":
         model = HybridRegressionModel()
     else:
-        raise ValueError(f"Unknown model flavour: {flavour}")
+        raise ValueError(f"Unknown model model_type: {model_type}")
 
     sentinel = -999
     size = data["GAL_ID"].size
@@ -391,297 +151,74 @@ def main(
     num_galaxies_to_fit = size
 
     while num_galaxies_to_fit > 0:
-        _logger.info("Running Group: %d", group_id_counter)
+        _logger.info(
+            "Running Group: %d | Galaxies remaining to assign %d",
+            group_id_counter,
+            num_galaxies_to_fit,
+        )
 
-        # Remove known groups from loop:
+        # Select previously unassigned galaxies
         [unassigned_galaxies] = np.where(group_id == sentinel)
 
         for key in data.keys():
             data[key] = data[key][unassigned_galaxies]
 
-        _logger.info("Number of Galaxies Remaining to Assign: %d", data["GAL_ID"].size)
-
         # Identify Most Mass Galaxy (MMG) remaining in sample:
         mmg_idx = data["STELLAR_MASS"].argmax()
-        mmg_info = {key: value[mmg_idx] for key, value in data.items()}
+        mmg_data = {key: value[mmg_idx] for key, value in data.items()}
 
         # Stage 1: Estimate halo mass from central stellar mass
         central_regression_input = np.array(
-            [mmg_info["STELLAR_MASS"], mmg_info["Z_SPEC"]]
+            [mmg_data["STELLAR_MASS"], mmg_data["Z_SPEC"]]
         ).reshape(1, 2)
-        mhalo_estimate_central = model.predict(central_regression_input, "central")
+        mhalo_estimate_central = model.predict_central(central_regression_input)
 
         # Stage 2: group regression
-        # Prep for SECOND STAGE -- Group Regression:
+        (
+            group_idx,
+            group_count,
+            group_stellar_mass,
+            group_halo_mass,
+            group_virial_radius,
+            group_virial_velocity,
+            group_virial_temperature,
+            total_iterations,
+        ) = _perform_group_regression(
+            data=data,
+            mmg_data=mmg_data,
+            mhalo_estimate_central=mhalo_estimate_central,
+            model=model,
+            include_error=include_error,
+            num_montecarlo=num_montecarlo,
+            convergence_tol=convergence_tol,
+            iteration_limit=iteration_limit,
+            rng=rng,
+        )
 
-        # Initialize parameters for the while loop:
-        delta_mhalo = 1
-        iteration_num = 0
-        mhalo_current_estimate = mhalo_estimate_central.copy()
+        # Translate group_idx and mmg_idx to global indices
+        global_group_index = unassigned_galaxies[group_idx]
+        global_central_index = unassigned_galaxies[mmg_idx]
 
-        while (delta_mhalo > convergence_tol) & (iteration_num < iteration_limit):
-            _logger.info("Iteration number %d", iteration_num)
+        # Update results in the master assignment arrays
+        group_id[global_group_index] = group_id_counter
+        group_count[global_group_index] = group_count
+        mhalo[global_group_index] = group_halo_mass
+        mhalo_centrals_only[global_group_index] = mhalo_estimate_central
+        group_total_mass[global_group_index] = group_stellar_mass
+        virial_radius[global_group_index] = group_virial_radius
+        virial_velocity[global_group_index] = group_virial_velocity
+        virial_temperature[global_group_index] = group_virial_temperature
+        num_iter[global_group_index] = total_iterations
 
-            # Compute Virial Radius, Virial Velocity & Virial Temperature:
-            mhalo_linear = 10**mhalo_current_estimate * u.Msun
-            group_radius = get_virial_radius(
-                mhalo_linear, mmg_info["Z_SPEC"], cosmology
-            )
-            group_velocity = get_virial_velocity(mhalo_linear, group_radius)
-            group_temperature = get_virial_temperature(group_velocity)
+        # galaxy class tag 0 for centrals, 1 for satellites
+        galaxy_class[global_group_index] = 1
+        galaxy_class[global_central_index] = 0
 
-            # Calculate physical separation from angular coordinates
-            distance_on_sky = calculate_angular_separation(
-                mmg_info["RA"] * u.deg,
-                mmg_info["DEC"] * u.deg,
-                data["RA"] * u.deg,
-                data["DEC"] * u.deg,
-                mmg_info["angular_diameter_distance"],
-            )
+        # halo mass percentile values and full PDF
+        (...)
 
-            # Absolute radial velocity difference between galaxies and MMG
-            velocity_difference = calculate_velocity_difference(
-                mmg_info["Z_SPEC"], data["Z_SPEC"]
-            )
-
-            # Define group members as those within 1R_200 and 1V_200
-            [group_idx] = np.where(
-                (distance_on_sky <= group_radius)
-                & (velocity_difference <= group_velocity)
-            )
-
-            ## JMP: what about galaxies at the edge?
-            ## JMP: shouldn't they be bound to the nearer of the two haloes?
-            ## JMP: maybe this condition doesn't apply if velocity cut exists (?)
-
-            # Define Group Inputs for RF Regressor:
-            group_count_estimate = group_idx.size
-            group_total_mass_estimate = np.log10(
-                np.power(10, data["STELLAR_MASS"][group_idx].sum())
-            )
-
-            if include_error:
-                # MC Analysis of stellar mass -> halo mass errors (optional)
-                (...)
-
-            group_regression_input = np.zeros((num_montecarlo, 4))
-            group_regression_input[:, 0] = central_total_mass
-
-        #         if err_type is None:
-        #             cTM_input = MMG_STELLAR_MASS
-        #         GTM_input = GTM_est
-
-        #     elif err_type == "Point":
-        #         # Propegate SMerr to group SMerr:
-        #         ## AFLB: positive error in linear units
-        #         ## AFLB: all good for positive errors. Do the same for negative errors
-        #         group_err_lin_list = (
-        #             10 ** (STELLAR_MASS[group_mask] + SMerr[group_mask])
-        #             - 10 ** (STELLAR_MASS[group_mask])
-        #         )
-
-        #         group_err_lin = np.sqrt(np.sum(group_err_lin_list) ** 2)
-        #         GTM_err_p = np.log10(10**GTM_est + group_err_lin) - np.log10(
-        #             10**GTM_est
-        #         )
-        #         GTM_err_n = np.log10(10**GTM_est) - np.log10(
-        #             10**GTM_est - group_err_lin
-        #         )
-        #         GTM_err = (GTM_err_p + GTM_err_n) / 2
-
-        #         # MC Analysis of stellar mass -> halo mass errors:
-        #         GTM_input = rng.normal(GTM_est, GTM_err, N_MC)
-        #         cTM_input = rng.normal(MMG_STELLAR_MASS, MMG_SMerr, N_MC)
-
-        #         """
-        #         # Useful Test:
-        #         if(Ng_est > 5):
-        #             print('TEST 1 : ', GTM_est, np.mean(GTM_input), np.std(GTM_input))
-        #             print('TEST 2 : ', MMG_STELLAR_MASS, np.mean(cTM_input),
-        #                                 np.std(cTM_input))
-        #         """
-
-        #     elif err_type == "PDF":
-        #         val = MMG_SME_val
-        #         prob = MMG_SME_prob
-
-        #         ## AFLB: checking to make sure that it's interpretable as a PDF
-        #         ## Catch as an error at runtime?
-        #         prob = prob / np.sum(prob)
-
-        #         ## JMP: replace with inverse sampling
-        #         cTM_input = rng.choice(val, size=N_MC, p=prob)
-
-        #         GTM_input = np.zeros(N_MC)
-
-        #         for i in range(len(Z_SPEC[group_mask])):
-        #             PDF_val = SME_val[group_mask][i, :]
-        #             PDF_prob = SME_prob[group_mask][i, :]
-
-        #             ## JMP: fix logic (not an error, just clarity)
-        #             ## JMP: all stellar masses summed within draws from their PDFs
-        #             GTM_input = np.log10(
-        #                 10**GTM_input + 10 ** rng.choice(PDF_val,
-        #                   size=N_MC, p=PDF_prob)
-        #             )
-
-        #     # SET RF INPUT:
-        #     ## JMP: watch out, depending on err_type switch you
-        #      ##  have different dtype
-        #     ## JMP: TYPSETTING!!@!@!@!
-        #     cen_input2[:, 0] = cTM_input
-        #     cen_input2[:, 1] = GTM_input
-        #     cen_input2[:, 2] = cTM_input * 0 + Ng_est
-        #     cen_input2[:, 3] = cTM_input * 0 + MMG_Z_SPEC
-
-        #     # RUN Group RF Model:
-
-        #     if (model == "TNG") | (model == "EAGLE"):
-        #         # Load RF Regression Model for Groups:
-        #         all_reg = joblib.load(My_Group_Regression_Model)
-
-        #         # Predict New Halo Mass from Goup Parameters:
-        #         Mh_est_new_list = all_reg.predict(cen_input2)
-
-        #         # Extract predictions from individual trees:
-        #         all_predictions = np.array(
-        #             [tree.predict(cen_input2) for tree in all_reg.estimators_]
-        #         )
-        #         tree_predictions = (
-        #             all_predictions.flatten()
-        #         )  # Shape: (num_trees * N_MC,)
-
-        #         # Define prediction as mean of all tree predictions:
-        #         Mh_est_new = np.mean(tree_predictions)
-
-        #         # Compute 1 & 2 sig point errors:
-        #         sorted_tree_predictions = np.sort(tree_predictions)
-        #         Ntrees = len(tree_predictions)
-
-        #         ## JMP: use np.percentile instead of sorting
-        #         Mh_med = sorted_tree_predictions[int(0.5 * Ntrees)]
-        #         Mh_up = sorted_tree_predictions[int(0.84 * Ntrees)]
-        #         Mh_low = sorted_tree_predictions[int(0.16 * Ntrees)]
-        #         Mh_uup = sorted_tree_predictions[int(0.975 * Ntrees)]
-        #         Mh_llow = sorted_tree_predictions[int(0.025 * Ntrees)]
-
-        #         # Compute PDF:
-        #         ## JMP: from percentiles
-        #         PDF_bins = np.arange(11, 15.01, 0.05)  # 80 bins
-        #         PDF_counts, PDF_bin_edges = np.histogram(
-        #             tree_predictions, bins=PDF_bins
-        #         )
-        #         PDF_counts = PDF_counts / np.sum(PDF_counts)
-        #         PDF_bin_centers = (PDF_bins + (PDF_bins[1] - PDF_bins[0]) / 2)[:-1]
-
-        #     elif model == "HYBRID":
-        #         # Load RF Regression Models for Groups:
-        #         all_reg_a = joblib.load(My_Group_Regression_Model_TNG)
-        #         all_reg_b = joblib.load(My_Group_Regression_Model_EAGLE)
-
-        #         # Predict New Halo Mass from Group Parameters:
-        #         Mh_est_new_list_a = all_reg_a.predict(cen_input2)
-        #         Mh_est_new_list_b = all_reg_b.predict(cen_input2)
-        #         Mh_est_new_list = (
-        #             Mh_est_new_list_a + Mh_est_new_list_b
-        #         ) / 2  # Average of EAGLE & TNG estimates
-
-        #         # Extract predictions from individual trees:
-        #         all_predictions_a = np.array(
-        #             [tree.predict(cen_input2) for tree in all_reg_a.estimators_]
-        #         )
-        #         tree_predictions_a = (
-        #             all_predictions_a.flatten()
-        #         )  # Shape: (num_trees * N_MC,)
-        #         all_predictions_b = np.array(
-        #             [tree.predict(cen_input2) for tree in all_reg_b.estimators_]
-        #         )
-        #         tree_predictions_b = (
-        #             all_predictions_b.flatten()
-        #         )  # Shape: (num_trees * N_MC,)
-        #         tree_predictions = np.concatenate(
-        #             (tree_predictions_a, tree_predictions_b)
-        #         )
-
-        #         # Define prediction as mean of all tree predictions:
-        #         Mh_est_new = np.mean(tree_predictions)
-
-        #         # Compute 1 & 2 sig point errors:
-        #         sorted_tree_predictions = np.sort(tree_predictions)
-        #         Ntrees = len(tree_predictions)
-        #         Mh_med = sorted_tree_predictions[int(0.5 * Ntrees)]
-        #         Mh_up = sorted_tree_predictions[int(0.84 * Ntrees)]
-        #         Mh_low = sorted_tree_predictions[int(0.16 * Ntrees)]
-        #         Mh_uup = sorted_tree_predictions[int(0.975 * Ntrees)]
-        #         Mh_llow = sorted_tree_predictions[int(0.025 * Ntrees)]
-
-        #         # Compute PDF:
-        #         PDF_bins = np.arange(11, 15.01, 0.05)  # 80 bins
-        #         PDF_counts, PDF_bin_edges = np.histogram(
-        #             tree_predictions, bins=PDF_bins
-        #         )
-        #         PDF_counts = PDF_counts / np.sum(PDF_counts)
-        #         PDF_bin_centers = (PDF_bins + (PDF_bins[1] - PDF_bins[0]) / 2)[:-1]
-
-        #     # Define iteration difference:
-        #     Diff_Mh = np.abs(Mh_est_new - Mh_est_OLD)
-
-        #     # Save best versions:
-
-        #     if (Diff_Mh < convergence_limit) | (run_no == run_limit):
-        #         Mh_est_final = Mh_est_OLD
-        #         GTM_est_final = GTM_est
-        #         Ng_est_final = Ng_est
-        #         R_group_final = R_group
-        #         V_vir_final = V_vir
-        #         T_vir_final = T_vir
-        #         run_no_final = run_no
-        #         Mh_med_final = Mh_med
-        #         Mh_up_final = Mh_up
-        #         Mh_low_final = Mh_low
-        #         Mh_uup_final = Mh_uup
-        #         Mh_llow_final = Mh_llow
-        #         run_no_final = run_no
-        #         PDF_counts_final = PDF_counts
-        #         PDF_bin_centers_final = PDF_bin_centers
-
-        #     # Re-set base halo mass estimate to new version:
-        #     Mh_est_OLD = Mh_est_new.copy()
-
-        # if verbose == "True":
-        #     print("Final Predicted Halo Mass: ", Mh_est_final)
-
-        # # Collate info for centrals & core satellites:
-
-        # # Construct angular distance to each galaxy from MMG (Haversine Formula):
-        # ang_sep = 2 * np.arcsin(
-        #     np.sqrt(
-        #         (np.sin(np.deg2rad((MMG_DEC - DEC) / 2))) ** 2
-        #         + np.cos(np.deg2rad(MMG_DEC))
-        #         * np.cos(np.deg2rad(DEC))
-        #         * (np.sin(np.deg2rad((MMG_RA - RA) / 2))) ** 2
-        #     )
-        # )  # RAD
-
-        # ang_sep = np.rad2deg(ang_sep)
-
-        # # Convert to Physical kpc with DA(z):
-        # dist2D = ang_sep * MMG_DA  # kpc (phys)
-
-        # # Constrct absolute radial velocity difference
-        # between each galaxy and the MMG:
-        # vel_diff = np.abs(
-        #     speed_of_light * (MMG_Z_SPEC - Z_SPEC)
-        # / (1 + (MMG_Z_SPEC + Z_SPEC) / 2)
-        # )  # |km/s|
-
-        # # Define core group members as D < 1R_200; DV < 1V_200;
-        # # that are not already set in a group:
-        # group_mask = (
-        #     (dist2D <= 1 * R_group_final)
-        #     & (vel_diff <= 1 * V_vir_final)
-        #     & (GID_pred == -999)
-        # )
+        group_id_counter += 1
+        num_galaxies_to_fit = size - group_count
 
         # GID_pred[group_mask] = groupID
         # GTM_pred[group_mask] = GTM_est_final
@@ -1162,6 +699,8 @@ def run_DfL_ML(
 
                     ## JMP: fix logic (not an error, just clarity)
                     ## JMP: all stellar masses summed within draws from their PDFs
+                    ## JMP: it's an iterative sum starting with GTM_input=0
+                    ## JMP: replace with bulk inverse sampling for
                     GTM_input = np.log10(
                         10**GTM_input + 10 ** rng.choice(PDF_val, size=N_MC, p=PDF_prob)
                     )
