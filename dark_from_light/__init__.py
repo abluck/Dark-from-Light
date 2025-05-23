@@ -13,8 +13,10 @@ from astropy.units.quantity import Quantity
 from jaxtyping import Float
 from sklearn.ensemble import RandomForestRegressor
 
+from ._data_handling import _save_output_file
 from ._group_alloc import _perform_group_regression
 from ._regression import HybridRegressionModel, SingleRegressionModel
+from ._sampling import _generate_mhalo_pdf
 
 
 _logger = logging.getLogger(__name__)
@@ -138,10 +140,10 @@ def main(
     virial_velocity = np.full(size, sentinel)
     virial_temperature = np.full(size, sentinel)
     num_iter = np.full(size, sentinel)
-    mhalo_err_p = np.full(size, sentinel)
-    mhalo_err_n = np.full(size, sentinel)
-    mhalo_err_pp = np.full(size, sentinel)
-    mhalo_err_nn = np.full(size, sentinel)
+    mhalo_poserr_2sigma = np.full(size, sentinel)
+    mhalo_poserr_1sigma = np.full(size, sentinel)
+    mhalo_negerr_1sigma = np.full(size, sentinel)
+    mhalo_negerr_2sigma = np.full(size, sentinel)
 
     mhalo_pdf = np.full((size, 80), sentinel)
     mhalo_pdf_bins = np.full((size, 80), sentinel)
@@ -179,6 +181,7 @@ def main(
             group_count,
             group_stellar_mass,
             group_halo_mass,
+            tree_predictions,
             group_virial_radius,
             group_virial_velocity,
             group_virial_temperature,
@@ -215,66 +218,29 @@ def main(
         galaxy_class[global_central_index] = 0
 
         # halo mass percentile values and full PDF
-        (...)
+        median, p2_5, p16, p84, p97_5 = np.percentile(
+            tree_predictions, [50, 2.5, 16, 84, 97.5]
+        )
+        mhalo_poserr_2sigma[global_group_index] = p97_5 - median
+        mhalo_poserr_1sigma[global_group_index] = p84 - median
+        mhalo_negerr_1sigma[global_group_index] = median - p16
+        mhalo_negerr_2sigma[global_group_index] = median - p2_5
+
+        mhalo_pdf_bins[global_group_index, :], mhalo_pdf[global_group_index, :] = (
+            _generate_mhalo_pdf(tree_predictions)
+        )
 
         group_id_counter += 1
         num_galaxies_to_fit = size - group_count
 
-        # GID_pred[group_mask] = groupID
-        # GTM_pred[group_mask] = GTM_est_final
-        # Mh_pred[group_mask] = Mh_est_final
-        # Mh_pred_cenonly[group_mask] = Mh_est_cen
-        # R_vir_pred[group_mask] = R_group_final
-        # V_vir_pred[group_mask] = V_vir_final
-        # T_vir_pred[group_mask] = T_vir_final
-        # N_gal_pred[group_mask] = Ng_est_final
-        # csflag_pred[(group_mask)
-        # & (STELLAR_MASS == STELLAR_MASS[group_mask].max())] = 1
-        # csflag_pred[(group_mask)
-        # & (STELLAR_MASS < STELLAR_MASS[group_mask].max())] = 0
-        # Nrun[group_mask] = run_no_final
-        # Mh_PDF_prob[group_mask, :] = PDF_counts_final
-        # Mh_PDF_bin_centers[group_mask, :] = PDF_bin_centers_final
-        # Mh_errp[group_mask] = Mh_up_final - Mh_med_final
-        # Mh_errn[group_mask] = Mh_med_final - Mh_low_final
-        # Mh_errpp[group_mask] = Mh_uup_final - Mh_med_final
-        # Mh_errnn[group_mask] = Mh_med_final - Mh_llow_final
+    # Save results to output file
+    _logger.info("Loading full dataset for output saving")
 
-        # # Add buffer of potential satellites/ ambiguous region
-        # # (D < 2R_200; DV < 2V-200):
+    data = load_data(input_data_path)
+    if zrange is not None:
+        apply_redshift_cut(data, zrange)
 
-        # ext_group_mask = (
-        #     (dist2D > 1 * R_group_final)
-        #     & (dist2D < 2 * R_group_final)
-        #     & (vel_diff < 2 * V_vir_final)
-        #     & (GID_pred == -999)
-        # ) | (
-        #     (dist2D <= 1 * R_group_final)
-        #     & (vel_diff > 1 * V_vir_final)
-        #     & (vel_diff < 2 * V_vir_final)
-        #     & (GID_pred == -999)
-        # )
-
-        # GID_pred[ext_group_mask] = groupID
-        # GTM_pred[ext_group_mask] = GTM_est_final
-        # Mh_pred[ext_group_mask] = Mh_est_final
-        # Mh_pred_cenonly[ext_group_mask] = Mh_est_cen
-        # R_vir_pred[ext_group_mask] = R_group_final
-        # V_vir_pred[ext_group_mask] = V_vir_final
-        # T_vir_pred[ext_group_mask] = T_vir_final
-        # N_gal_pred[ext_group_mask] = Ng_est_final
-        # csflag_pred[ext_group_mask] = -1
-        # Nrun[ext_group_mask] = run_no_final
-        # Mh_PDF_prob[ext_group_mask, :] = PDF_counts_final
-        # Mh_PDF_bin_centers[ext_group_mask, :] = PDF_bin_centers_final
-        # Mh_errp[ext_group_mask] = Mh_up_final - Mh_med_final
-        # Mh_errn[ext_group_mask] = Mh_med_final - Mh_low_final
-        # Mh_errpp[ext_group_mask] = Mh_uup_final - Mh_med_final
-        # Mh_errnn[ext_group_mask] = Mh_med_final - Mh_llow_final
-
-        # # Update to-fit list:
-
-        # Ngal_to_fit = len(gGAL_ID) - len(GAL_ID[GID_pred == groupID])
+    # Save the output data to a FITS file
 
 
 def run_DfL_ML(

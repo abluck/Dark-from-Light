@@ -63,7 +63,7 @@ def _cdf_generator(
     if np.any(probabilities[:, 0] != 0):
         warnings.warn("PDF should include 0 leading value. Extending the PDF table")
         probabilities = np.insert(probabilities, 0, 0, axis=1)
-        extra = np.diff(values, axis=1)[:, 0]
+        extra = 0.5 * np.diff(values, axis=1)[:, 0]
         values = np.insert(values, 0, values[:, 0] - extra, axis=1)
 
     if np.any(probabilities[:, -1] != 0):
@@ -147,3 +147,36 @@ def _assymetric_gaussian_draw(
     values, cdf = _assymetric_gaussian_cdf_generator(sigma_minus, sigma_plus)
 
     return _inverse_sampler(values, cdf, num_samples, rng) + loc
+
+
+def _generate_mhalo_pdf(
+    tree_predictions: Float[np.ndarray, " dim"], num_bins: int = 80
+) -> tuple[Float[np.ndarray, " num_bins"], Float[np.ndarray, " num_bins"]]:
+    """
+    Generate the probability distribution function (PDF) for halo mass
+    from the tree predictions.
+
+    Parameters:
+    ----------
+    tree_predictions : Float[np.ndarray, " dim"]
+        The tree predictions for halo mass.
+    num_bins : int
+        The number of bins to use for the histogram.
+        Default is 80.
+
+    Returns:
+    -------
+    Float[np.ndarray, " num_bins"]
+        Bin centers for the generated PDF.
+
+    Float[np.ndarray, " num_bins"]
+        Corresponding PDF values.
+    """
+    # Generate the PDF from the tree predictions
+    pdf, bin_edges = np.histogram(tree_predictions, bins=num_bins)[0]
+    bin_centers = bin_edges[:-1] + 0.5 * np.diff(bin_edges)
+
+    # Normalize the PDF
+    pdf /= np.sum(pdf)
+
+    return bin_centers, pdf

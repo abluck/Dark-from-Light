@@ -123,7 +123,7 @@ def _get_galaxy_group(
     )
 
 
-def _verbose_looper(
+def _convergence_looper(
     mhalo_current_estimate: float,
     mmg_data: dict[str, np.ndarray],
     data: dict[str, np.ndarray],
@@ -147,7 +147,8 @@ def _verbose_looper(
 
     delta_mhalo = 1
     iteration_num = 0
-    _pbar = tqdm(desc="Iteration number", total=iteration_limit)
+    if _logger.isEnabledFor(_logger.INFO):
+        _pbar = tqdm(desc="Iteration number", total=iteration_limit)
 
     while (delta_mhalo > convergence_tol) & (iteration_num < iteration_limit):
         # Get estimated properties of a group for a given halo mass
@@ -177,60 +178,9 @@ def _verbose_looper(
         delta_mhalo = np.abs(mhalo_estimate_new - mhalo_current_estimate)
         mhalo_current_estimate = mhalo_estimate_new.copy()
         iteration_num += 1
-        _pbar.update(1)
 
-    total_iterations = iteration_num + 1
-    _pbar.close()
-
-    return mhalo_current_estimate, total_iterations
-
-
-def _silent_looper(
-    mhalo_current_estimate: float,
-    mmg_data: dict[str, np.ndarray],
-    data: dict[str, np.ndarray],
-    model: SingleRegressionModel | HybridRegressionModel,
-    distance_on_sky: Float[Quantity, " dim"],
-    iteration_limit: int,
-    convergence_tol: float,
-    include_error: bool,
-    num_montecarlo: int,
-    rng: np.random.Generator,
-) -> tuple[float, int]:
-    """Like _verbose_looper, but without progress bar
-    This is used when the logger is not set to INFO level.
-    """
-    delta_mhalo = 1
-    iteration_num = 0
-
-    while (delta_mhalo > convergence_tol) & (iteration_num < iteration_limit):
-        # Get estimated properties of a group for a given halo mass
-        group_data, group_count_estimate, group_total_mass_estimate, _ = (
-            _get_galaxy_group(
-                mhalo_current_estimate,
-                mmg_data,
-                data,
-                distance_on_sky,
-            )
-        )
-
-        # Get input for group halo mass regression model
-        group_regression_input = _get_group_regression_input(
-            mmg_data,
-            group_data,
-            group_count_estimate,
-            group_total_mass_estimate,
-            include_error,
-            num_montecarlo,
-            rng,
-        )
-
-        # Predict New Halo Mass from Group Parameters:
-        mhalo_estimate_new, _ = _estimate_group_halo_mass(group_regression_input, model)
-
-        delta_mhalo = np.abs(mhalo_estimate_new - mhalo_current_estimate)
-        mhalo_current_estimate = mhalo_estimate_new.copy()
-        iteration_num += 1
+        if _logger.isEnabledFor(_logger.INFO):
+            _pbar.update(1)
 
     total_iterations = iteration_num + 1
 
@@ -238,6 +188,9 @@ def _silent_looper(
     mhalo_current_estimate, tree_predictions = _estimate_group_halo_mass(
         group_regression_input, model
     )
+
+    if _logger.isEnabledFor(_logger.INFO):
+        _pbar.close()
 
     return mhalo_current_estimate, total_iterations, tree_predictions
 
@@ -289,37 +242,19 @@ def _perform_group_regression(
         mmg_data["angular_diameter_distance"],
     )
 
-    # check logger verbosity for iteration progress printout
-    if _logger.isEnabledFor(_logger.INFO):
-        _logger.info(
-            "Starting group regression with initial halo mass estimate: %.2f Msun",
-            mhalo_current_estimate,
-        )
-        converged_mhalo, total_iterations, tree_predictions = _verbose_looper(
-            mhalo_current_estimate=mhalo_current_estimate,
-            mmg_data=mmg_data,
-            data=data,
-            model=model,
-            distance_on_sky=distance_on_sky,
-            iteration_limit=iteration_limit,
-            convergence_tol=convergence_tol,
-            include_error=include_error,
-            num_montecarlo=num_montecarlo,
-            rng=rng,
-        )
-    else:
-        converged_mhalo, total_iterations, tree_predictions = _silent_looper(
-            mhalo_current_estimate=mhalo_current_estimate,
-            mmg_data=mmg_data,
-            data=data,
-            model=model,
-            distance_on_sky=distance_on_sky,
-            iteration_limit=iteration_limit,
-            convergence_tol=convergence_tol,
-            include_error=include_error,
-            num_montecarlo=num_montecarlo,
-            rng=rng,
-        )
+    # Perform group regression
+    converged_mhalo, total_iterations, tree_predictions = _convergence_looper(
+        mhalo_current_estimate=mhalo_current_estimate,
+        mmg_data=mmg_data,
+        data=data,
+        model=model,
+        distance_on_sky=distance_on_sky,
+        iteration_limit=iteration_limit,
+        convergence_tol=convergence_tol,
+        include_error=include_error,
+        num_montecarlo=num_montecarlo,
+        rng=rng,
+    )
 
     # Get final halo virial quantities and galaxy membership
     (
