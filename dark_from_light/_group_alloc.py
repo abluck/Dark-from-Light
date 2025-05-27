@@ -1,3 +1,6 @@
+import logging
+from typing import Literal
+
 import astropy
 import astropy.constants as const
 import astropy.cosmology as cosmology
@@ -7,7 +10,8 @@ from astropy.units.quantity import Quantity
 from jaxtyping import Float, Int
 from tqdm import tqdm
 
-from .__init__ import _logger
+from ._cosmo import _get_cosmology
+from ._data_handling import _apply_redshift_cut, _load_data, _save_output_file
 from ._halo_params import calculate_virial_quantities
 from ._regression import (
     HybridRegressionModel,
@@ -15,6 +19,10 @@ from ._regression import (
     _estimate_group_halo_mass,
     _get_group_regression_input,
 )
+from ._sampling import _add_mass_cdf, _generate_mhalo_pdf
+
+
+_logger = logging.getLogger(__name__)
 
 
 def _calculate_angular_separation(
@@ -282,4 +290,190 @@ def _perform_group_regression(
         halo_velocity,
         halo_temperature,
         total_iterations,
+    )
+
+
+def allocate_galaxy_groups(
+    input_data_path: str,
+    output_data_path: str,
+    model_type: Literal["HYBRID", "EAGLE", "TNG"],
+    seed: int,
+    include_error: bool,
+    hubble_param0: float = 70.0,
+    omega_matter0: float = 0.3,
+    verbose: bool = False,
+    convergence_tol: float = 0.05,
+    iteration_limit: int = 10,
+    num_montecarlo: int = 100,
+    zrange: None | tuple[float, float] = None,
+) -> None:
+    # set up logging
+    if verbose:
+        logging.basicConfig(
+            level=logging.INFO,
+            format="%(asctime)s - %(levelname)s - %(message)s",
+            datefmt="%Y-%m-%d %H:%M:%S",
+        )
+
+    # Get random number generator with a fixed seed
+    # This is required for reproducibility
+
+    _logger.info("Using seed %d for random number generator", seed)
+    rng = np.random.default_rng(seed)
+
+    _logger.info("Loading data from %s", input_data_path)
+    data = _load_data(input_data_path)
+
+    if zrange is not None:
+        _logger.info("Applying redshift cut: %s < z < %s", zrange[0], zrange[1])
+        _apply_redshift_cut(data, zrange)
+
+    _logger.info("Calculating angular diameter distance for all galaxies")
+    cosmology = _get_cosmology(hubble_param0, omega_matter0)
+    data["angular_diameter_distance"] = (
+        cosmology.angular_diameter_distance(data["Z_SPEC"]).to("kpc") / u.rad
+    )
+
+    if include_error and "STELLAR_MASS_PDF_BINS" in data.keys():
+        _logger.info("Using Stellar Mass PDFs for error propagation. Adding CDFs")
+        _add_mass_cdf(data)
+
+    # Load the regression model
+    _logger.info("Loading regression model of type %s", model_type)
+    if model_type in ["EAGLE", "TNG"]:
+        model = SingleRegressionModel(model_type)
+    elif model_type == "HYBRID":
+        model = HybridRegressionModel()
+    else:
+        raise ValueError(f"Unknown model model_type: {model_type}")
+
+    sentinel = -999
+    size = data["GAL_ID"].size
+
+    # Initialize output arrays
+    group_id = np.full(size, sentinel)
+    group_count = np.full(size, sentinel)
+    mhalo = np.full(size, sentinel)
+    mhalo_centrals_only = np.full(size, sentinel)
+    group_total_mass = np.full(size, sentinel)
+    galaxy_class = np.full(size, sentinel)
+    virial_radius = np.full(size, sentinel)
+    virial_velocity = np.full(size, sentinel)
+    virial_temperature = np.full(size, sentinel)
+    num_iter = np.full(size, sentinel)
+    mhalo_poserr_2sigma = np.full(size, sentinel)
+    mhalo_poserr_1sigma = np.full(size, sentinel)
+    mhalo_negerr_1sigma = np.full(size, sentinel)
+    mhalo_negerr_2sigma = np.full(size, sentinel)
+
+    mhalo_pdf = np.full((size, 80), sentinel)
+    mhalo_pdf_bins = np.full((size, 80), sentinel)
+
+    # Initialize group finding
+    group_id_counter = 0
+    num_galaxies_to_fit = size
+
+    while num_galaxies_to_fit > 0:
+        _logger.info(
+            "Running Group: %d | Galaxies remaining to assign %d",
+            group_id_counter,
+            num_galaxies_to_fit,
+        )
+
+        # Select previously unassigned galaxies
+        [unassigned_galaxies] = np.where(group_id == sentinel)
+
+        for key in data.keys():
+            data[key] = data[key][unassigned_galaxies]
+
+        # Identify Most Mass Galaxy (MMG) remaining in sample:
+        mmg_idx = data["STELLAR_MASS"].argmax()
+        mmg_data = {key: value[mmg_idx] for key, value in data.items()}
+
+        # Stage 1: Estimate halo mass from central stellar mass
+        central_regression_input = np.array(
+            [mmg_data["STELLAR_MASS"], mmg_data["Z_SPEC"]]
+        ).reshape(1, 2)
+        mhalo_estimate_central = model.predict_central(central_regression_input)
+
+        # Stage 2: group regression
+        (
+            group_idx,
+            group_count,
+            group_stellar_mass,
+            group_halo_mass,
+            tree_predictions,
+            group_virial_radius,
+            group_virial_velocity,
+            group_virial_temperature,
+            total_iterations,
+        ) = _perform_group_regression(
+            data=data,
+            mmg_data=mmg_data,
+            mhalo_estimate_central=mhalo_estimate_central,
+            model=model,
+            include_error=include_error,
+            num_montecarlo=num_montecarlo,
+            convergence_tol=convergence_tol,
+            iteration_limit=iteration_limit,
+            rng=rng,
+        )
+
+        # Translate group_idx and mmg_idx to global indices
+        global_group_index = unassigned_galaxies[group_idx]
+        global_central_index = unassigned_galaxies[mmg_idx]
+
+        # Update results in the master assignment arrays
+        group_id[global_group_index] = group_id_counter
+        group_count[global_group_index] = group_count
+        mhalo[global_group_index] = group_halo_mass
+        mhalo_centrals_only[global_group_index] = mhalo_estimate_central
+        group_total_mass[global_group_index] = group_stellar_mass
+        virial_radius[global_group_index] = group_virial_radius
+        virial_velocity[global_group_index] = group_virial_velocity
+        virial_temperature[global_group_index] = group_virial_temperature
+        num_iter[global_group_index] = total_iterations
+
+        # galaxy class tag 0 for centrals, 1 for satellites
+        galaxy_class[global_group_index] = 1
+        galaxy_class[global_central_index] = 0
+
+        # halo mass percentile values and full PDF
+        median, p2_5, p16, p84, p97_5 = np.percentile(
+            tree_predictions, [50, 2.5, 16, 84, 97.5]
+        )
+        mhalo_poserr_2sigma[global_group_index] = p97_5 - median
+        mhalo_poserr_1sigma[global_group_index] = p84 - median
+        mhalo_negerr_1sigma[global_group_index] = median - p16
+        mhalo_negerr_2sigma[global_group_index] = median - p2_5
+
+        mhalo_pdf_bins[global_group_index, :], mhalo_pdf[global_group_index, :] = (
+            _generate_mhalo_pdf(tree_predictions)
+        )
+
+        group_id_counter += 1
+        num_galaxies_to_fit -= group_count
+
+    _logger.info(
+        "All galaxies assigned to groups. Writing output to %s", output_data_path
+    )
+    _save_output_file(
+        output_filename=output_data_path,
+        data=data,
+        group_id=group_id,
+        group_count=group_count,
+        mhalo=mhalo,
+        mhalo_centrals_only=mhalo_centrals_only,
+        group_total_mass=group_total_mass,
+        virial_radius=virial_radius,
+        viriral_velocity=virial_velocity,
+        virial_temperature=virial_temperature,
+        num_iter=num_iter,
+        galaxy_class=galaxy_class,
+        mhalo_poserr_2sigma=mhalo_poserr_2sigma,
+        mhalo_poserr_1sigma=mhalo_poserr_1sigma,
+        mhalo_negerr_1sigma=mhalo_negerr_1sigma,
+        mhalo_negerr_2sigma=mhalo_negerr_2sigma,
+        mhalo_pdf_bins=mhalo_pdf_bins,
+        mhalo_pdf=mhalo_pdf,
     )

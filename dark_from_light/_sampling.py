@@ -6,7 +6,7 @@ from jaxtyping import Float
 
 
 def _inverse_sampler(
-    values: Float[np.ndarray, " dim"],
+    bins: Float[np.ndarray, " dim"],
     cumulative_dist_function: Float[np.ndarray, " dim"],
     num_samples: int,
     rng: np.random.Generator,
@@ -32,11 +32,11 @@ def _inverse_sampler(
     # Generate uniform sampling of CDF between 0 and 1
     uniform_draw = rng.uniform(0, 1, size=num_samples)
 
-    return np.interp(uniform_draw, cumulative_dist_function, values)
+    return np.interp(uniform_draw, cumulative_dist_function, bins)
 
 
 def _cdf_generator(
-    values: Float[np.ndarray, "n m"], probabilities: Float[np.ndarray, "n m"]
+    bins: Float[np.ndarray, "n m"], probabilities: Float[np.ndarray, "n m"]
 ) -> Float[np.ndarray, "n m"]:
     """
     Generate the cumulative distribution function (CDF) from a given
@@ -59,23 +59,35 @@ def _cdf_generator(
         "The probability distribution must sum to 1."
     )
 
-    # check if PDF well-defined with 0 leading and trailing values
+    # check if PDF well-defined with 0 leading and trailing bins
     if np.any(probabilities[:, 0] != 0):
         warnings.warn("PDF should include 0 leading value. Extending the PDF table")
         probabilities = np.insert(probabilities, 0, 0, axis=1)
-        extra = 0.5 * np.diff(values, axis=1)[:, 0]
-        values = np.insert(values, 0, values[:, 0] - extra, axis=1)
-
-    if np.any(probabilities[:, -1] != 0):
-        warnings.warn("PDF should include 0 trailing value. Extending the PDF table")
-        probabilities = np.insert(probabilities, -1, 0, axis=1)
-        extra = np.diff(values, axis=1)[:, -1]
-        values = np.insert(values, -1, values[:, -1] + extra, axis=1)
+        extra = 0.5 * np.diff(bins, axis=1)[:, 0]
+        bins = np.insert(bins, 0, bins[:, 0] - extra, axis=1)
 
     # Compute the CDF
-    out = np.cumsum(probabilities, axis=1)
+    cdf = np.cumsum(probabilities, axis=1)
 
-    return out
+    return bins, cdf
+
+
+def _add_mass_cdf(data: dict[str, np.ndarray]) -> None:
+    """
+    Adds the cumulative distribution function (CDF)
+    of stellar mass to teh data dictionary.
+
+    Parameters:
+    ----------
+    data : dict[str, np.ndarray]
+        The data dictionary containing stellar mass
+        Probability Distribution Function (PDF)
+    """
+    bins, cdf = _cdf_generator(
+        data["STELLAR_MASS_PDF_BINS"], data["STELLAR_MASS_PDF_VALS"]
+    )
+    data["STELLAR_MASS_CDF_BINS"] = bins
+    data["STELLAR_MASS_CDF_VALS"] = cdf
 
 
 def _assymetric_gaussian_cdf_generator(
@@ -87,33 +99,33 @@ def _assymetric_gaussian_cdf_generator(
     Parameters:
     ----------
     sigma_minus : float
-        The standard deviation of the Gaussian distribution for negative values.
+        The standard deviation of the Gaussian distribution for negative bins.
     sigma_plus : float
-        The standard deviation of the Gaussian distribution for positive values.
+        The standard deviation of the Gaussian distribution for positive bins.
 
     Returns:
     -------
     tuple[Float[np.ndarray, " 100"], Float[np.ndarray, " 100"]]
-        The values and the CDF of the distribution.
+        The bins and the CDF of the distribution.
     """
     alpha_minus = 1.0 / np.sqrt(2 * np.pi * sigma_minus**2)
 
-    values = np.linspace(-5 * sigma_minus, 5 * sigma_plus, 500)
+    bins = np.linspace(-5 * sigma_minus, 5 * sigma_plus, 500)
 
-    probabilities = np.zeros_like(values)
-    probabilities[values < 0] = alpha_minus * np.exp(
-        -0.5 * values[values < 0] ** 2 / (2 * sigma_minus**2)
+    probabilities = np.zeros_like(bins)
+    probabilities[bins < 0] = alpha_minus * np.exp(
+        -0.5 * bins[bins < 0] ** 2 / (2 * sigma_minus**2)
     )
-    probabilities[values >= 0] = alpha_minus * np.exp(
-        -0.5 * values[values > 0] ** 2 / (2 * sigma_plus**2)
+    probabilities[bins >= 0] = alpha_minus * np.exp(
+        -0.5 * bins[bins > 0] ** 2 / (2 * sigma_plus**2)
     )
 
-    dx = values[1] - values[0]
+    dx = bins[1] - bins[0]
     cdf = np.cumsum(probabilities * dx)
     cdf /= cdf[-1]  # Normalize to 1
     cdf[0] = 0  # Ensure the CDF starts at 0
 
-    return values, cdf
+    return bins, cdf
 
 
 def _assymetric_gaussian_draw(
@@ -131,9 +143,9 @@ def _assymetric_gaussian_draw(
     loc : float
         The location of the distribution.
     sigma_minus : float
-        The standard deviation of the Gaussian distribution for negative values.
+        The standard deviation of the Gaussian distribution for negative bins.
     sigma_plus : float
-        The standard deviation of the Gaussian distribution for positive values.
+        The standard deviation of the Gaussian distribution for positive bins.
     num_samples : int
         The number of samples to generate.
     rng : np.random.Generator
@@ -144,9 +156,9 @@ def _assymetric_gaussian_draw(
     Float[np.ndarray, " num_samples"]
         The generated samples.
     """
-    values, cdf = _assymetric_gaussian_cdf_generator(sigma_minus, sigma_plus)
+    bins, cdf = _assymetric_gaussian_cdf_generator(sigma_minus, sigma_plus)
 
-    return _inverse_sampler(values, cdf, num_samples, rng) + loc
+    return _inverse_sampler(bins, cdf, num_samples, rng) + loc
 
 
 def _generate_mhalo_pdf(
@@ -170,7 +182,7 @@ def _generate_mhalo_pdf(
         Bin centers for the generated PDF.
 
     Float[np.ndarray, " num_bins"]
-        Corresponding PDF values.
+        Corresponding PDF bins.
     """
     # Generate the PDF from the tree predictions
     pdf, bin_edges = np.histogram(tree_predictions, bins=num_bins)[0]
