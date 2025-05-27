@@ -1,7 +1,7 @@
 import astropy.cosmology as cosmology
 
 
-def _get_cosmology(
+def get_cosmology(
     h0: float,
     om0: float,
 ) -> cosmology.Cosmology:

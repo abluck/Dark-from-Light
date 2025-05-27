@@ -1,3 +1,4 @@
+import logging
 import pathlib
 
 import astropy
@@ -5,10 +6,11 @@ import astropy.io
 import numpy as np
 from jaxtyping import Float, Int
 
-from .__main__ import _logger
+
+_logger = logging.getLogger(__name__.split(".")[0])
 
 
-def _load_data(filepath: pathlib.Path) -> dict[str, np.ndarray]:
+def load_data(filepath: pathlib.Path) -> dict[str, np.ndarray]:
     """Loads data from a file. Accepts both FITS and ASCII formats.
 
     Parameters
@@ -36,7 +38,7 @@ def _load_data(filepath: pathlib.Path) -> dict[str, np.ndarray]:
     return out
 
 
-def _apply_redshift_cut(
+def apply_redshift_cut(
     data: dict[str, np.ndarray], zrange: tuple[float, float]
 ) -> None:
     """Applies a redshift cut to the data.
@@ -67,7 +69,7 @@ def _apply_redshift_cut(
     )
 
 
-def _save_output_file(
+def save_output_file(
     output_filename: pathlib.Path,
     data: dict[str, np.ndarray],
     group_id: Float[np.ndarray, " dim"],

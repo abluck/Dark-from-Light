@@ -10,19 +10,19 @@ from astropy.units.quantity import Quantity
 from jaxtyping import Float, Int
 from tqdm import tqdm
 
-from ._cosmo import _get_cosmology
-from ._data_handling import _apply_redshift_cut, _load_data, _save_output_file
+from ._cosmo import get_cosmology
+from ._data_handling import apply_redshift_cut, load_data, save_output_file
 from ._halo_params import calculate_virial_quantities
 from ._regression import (
     HybridRegressionModel,
     SingleRegressionModel,
-    _estimate_group_halo_mass,
-    _get_group_regression_input,
+    estimate_group_halo_mass,
+    get_group_regression_input,
 )
-from ._sampling import _add_mass_cdf, _generate_mhalo_pdf
+from ._sampling import add_mass_cdf, generate_mhalo_pdf
 
 
-_logger = logging.getLogger(__name__)
+_logger = logging.getLogger(__name__.split(".")[0])
 
 
 def _calculate_angular_separation(
@@ -82,7 +82,7 @@ def _calculate_velocity_difference(
     ) * const.c.to("km/s")
 
 
-def _get_galaxy_group(
+def get_galaxy_group(
     mhalo_log: float,
     mmg_data: dict[str, np.ndarray],
     data: dict[str, np.ndarray],
@@ -117,13 +117,13 @@ def _get_galaxy_group(
     ## JMP: maybe this condition doesn't apply if velocity cut exists (?)
 
     # Define Group Inputs for RF Regressor:
-    group_count_estimate = group_idx.size
-    group_total_mass_estimate = np.log10(np.power(10, group_data["STELLAR_MASS"].sum()))
+    group_countestimate = group_idx.size
+    group_total_massestimate = np.log10(np.power(10, group_data["STELLAR_MASS"].sum()))
 
     return (
         group_data,
-        group_count_estimate,
-        group_total_mass_estimate,
+        group_countestimate,
+        group_total_massestimate,
         group_idx,
         group_radius,
         group_velocity,
@@ -132,7 +132,7 @@ def _get_galaxy_group(
 
 
 def _convergence_looper(
-    mhalo_current_estimate: float,
+    mhalo_currentestimate: float,
     mmg_data: dict[str, np.ndarray],
     data: dict[str, np.ndarray],
     model: SingleRegressionModel | HybridRegressionModel,
@@ -147,7 +147,7 @@ def _convergence_looper(
 
     Returns
     -------
-    mhalo_current_estimate: float
+    mhalo_currentestimate: float
         Converged halo mass estimate in log10(Msun)
     total_iterations: int
         Total number of iterations performed
@@ -155,58 +155,58 @@ def _convergence_looper(
 
     delta_mhalo = 1
     iteration_num = 0
-    if _logger.isEnabledFor(_logger.INFO):
+    verbose = _logger.isEnabledFor(_logger.INFO)
+
+    if verbose:
         _pbar = tqdm(desc="Iteration number", total=iteration_limit)
 
     while (delta_mhalo > convergence_tol) & (iteration_num < iteration_limit):
         # Get estimated properties of a group for a given halo mass
-        group_data, group_count_estimate, group_total_mass_estimate, _ = (
-            _get_galaxy_group(
-                mhalo_current_estimate,
-                mmg_data,
-                data,
-                distance_on_sky,
-            )
+        group_data, group_countestimate, group_total_massestimate, _ = get_galaxy_group(
+            mhalo_currentestimate,
+            mmg_data,
+            data,
+            distance_on_sky,
         )
 
         # Get input for group halo mass regression model
-        group_regression_input = _get_group_regression_input(
+        group_regression_input = get_group_regression_input(
             mmg_data,
             group_data,
-            group_count_estimate,
-            group_total_mass_estimate,
+            group_countestimate,
+            group_total_massestimate,
             include_error,
             num_montecarlo,
             rng,
         )
 
         # Predict New Halo Mass from Group Parameters:
-        mhalo_estimate_new, _ = _estimate_group_halo_mass(group_regression_input, model)
+        mhaloestimate_new, _ = estimate_group_halo_mass(group_regression_input, model)
 
-        delta_mhalo = np.abs(mhalo_estimate_new - mhalo_current_estimate)
-        mhalo_current_estimate = mhalo_estimate_new.copy()
+        delta_mhalo = np.abs(mhaloestimate_new - mhalo_currentestimate)
+        mhalo_currentestimate = mhaloestimate_new.copy()
         iteration_num += 1
 
-        if _logger.isEnabledFor(_logger.INFO):
+        if verbose:
             _pbar.update(1)
 
     total_iterations = iteration_num + 1
 
     # get halo mass distribution from trees using the final group_regression input state
-    mhalo_current_estimate, tree_predictions = _estimate_group_halo_mass(
+    mhalo_currentestimate, tree_predictions = estimate_group_halo_mass(
         group_regression_input, model
     )
 
-    if _logger.isEnabledFor(_logger.INFO):
+    if verbose:
         _pbar.close()
 
-    return mhalo_current_estimate, total_iterations, tree_predictions
+    return mhalo_currentestimate, total_iterations, tree_predictions
 
 
 def _perform_group_regression(
     data: dict[str, np.ndarray],
     mmg_data: dict[str, np.ndarray],
-    mhalo_estimate_central: float,
+    mhaloestimate_central: float,
     model: SingleRegressionModel | HybridRegressionModel,
     include_error: bool,
     num_montecarlo: int,
@@ -222,7 +222,7 @@ def _perform_group_regression(
         data object containing the subset of galaxies left to fit
     mmg_data: dict[str, np.ndarray]
         data object containing the most massive galaxy
-    mhalo_estimate_central: float
+    mhaloestimate_central: float
         initial estimate of halo mass from central galaxy stellar mass
         In units of log10(Msun)
     model: SingleRegressionModel | HybridRegressionModel
@@ -239,7 +239,7 @@ def _perform_group_regression(
 
     """
     # Initialize parameters for the while loop:
-    mhalo_current_estimate = mhalo_estimate_central.copy()
+    mhalo_currentestimate = mhaloestimate_central.copy()
 
     # Calculate physical separation from angular coordinates
     distance_on_sky = _calculate_angular_separation(
@@ -252,7 +252,7 @@ def _perform_group_regression(
 
     # Perform group regression
     converged_mhalo, total_iterations, tree_predictions = _convergence_looper(
-        mhalo_current_estimate=mhalo_current_estimate,
+        mhalo_currentestimate=mhalo_currentestimate,
         mmg_data=mmg_data,
         data=data,
         model=model,
@@ -273,8 +273,8 @@ def _perform_group_regression(
         halo_radius,
         halo_velocity,
         halo_temperature,
-    ) = _get_galaxy_group(
-        mhalo_current_estimate=converged_mhalo,
+    ) = get_galaxy_group(
+        mhalo_currentestimate=converged_mhalo,
         mmg_data=mmg_data,
         data=data,
         distance_on_sky=distance_on_sky,
@@ -293,6 +293,18 @@ def _perform_group_regression(
     )
 
 
+class _PrintHandler(logging.Handler):
+    def __init__(self):
+        super().__init__()
+        formatter = logging.Formatter(
+            fmt="%(asctime)s - %(levelname)s - %(message)s", datefmt="%Y-%m-%d %H:%M:%S"
+        )
+        self.setFormatter(formatter)
+
+    def emit(self, record: logging.LogRecord) -> None:
+        print(self.format(record))
+
+
 def allocate_galaxy_groups(
     input_data_path: str,
     output_data_path: str,
@@ -307,13 +319,14 @@ def allocate_galaxy_groups(
     num_montecarlo: int = 100,
     zrange: None | tuple[float, float] = None,
 ) -> None:
-    # set up logging
+    # set up package-lever logger for a verbosity switch
     if verbose:
-        logging.basicConfig(
-            level=logging.INFO,
-            format="%(asctime)s - %(levelname)s - %(message)s",
-            datefmt="%Y-%m-%d %H:%M:%S",
-        )
+        _logger.setLevel(logging.INFO)
+        # Only add handler if not already present to avoid duplicates
+        if not _logger.handlers:
+            handler = _PrintHandler()
+            _logger.addHandler(handler)
+        _logger.propagate = False
 
     # Get random number generator with a fixed seed
     # This is required for reproducibility
@@ -322,21 +335,21 @@ def allocate_galaxy_groups(
     rng = np.random.default_rng(seed)
 
     _logger.info("Loading data from %s", input_data_path)
-    data = _load_data(input_data_path)
+    data = load_data(input_data_path)
 
     if zrange is not None:
         _logger.info("Applying redshift cut: %s < z < %s", zrange[0], zrange[1])
-        _apply_redshift_cut(data, zrange)
+        apply_redshift_cut(data, zrange)
 
     _logger.info("Calculating angular diameter distance for all galaxies")
-    cosmology = _get_cosmology(hubble_param0, omega_matter0)
+    cosmology = get_cosmology(hubble_param0, omega_matter0)
     data["angular_diameter_distance"] = (
         cosmology.angular_diameter_distance(data["Z_SPEC"]).to("kpc") / u.rad
     )
 
     if include_error and "STELLAR_MASS_PDF_BINS" in data.keys():
         _logger.info("Using Stellar Mass PDFs for error propagation. Adding CDFs")
-        _add_mass_cdf(data)
+        add_mass_cdf(data)
 
     # Load the regression model
     _logger.info("Loading regression model of type %s", model_type)
@@ -394,7 +407,7 @@ def allocate_galaxy_groups(
         central_regression_input = np.array(
             [mmg_data["STELLAR_MASS"], mmg_data["Z_SPEC"]]
         ).reshape(1, 2)
-        mhalo_estimate_central = model.predict_central(central_regression_input)
+        mhaloestimate_central = model.predict_central(central_regression_input)
 
         # Stage 2: group regression
         (
@@ -410,7 +423,7 @@ def allocate_galaxy_groups(
         ) = _perform_group_regression(
             data=data,
             mmg_data=mmg_data,
-            mhalo_estimate_central=mhalo_estimate_central,
+            mhaloestimate_central=mhaloestimate_central,
             model=model,
             include_error=include_error,
             num_montecarlo=num_montecarlo,
@@ -427,7 +440,7 @@ def allocate_galaxy_groups(
         group_id[global_group_index] = group_id_counter
         group_count[global_group_index] = group_count
         mhalo[global_group_index] = group_halo_mass
-        mhalo_centrals_only[global_group_index] = mhalo_estimate_central
+        mhalo_centrals_only[global_group_index] = mhaloestimate_central
         group_total_mass[global_group_index] = group_stellar_mass
         virial_radius[global_group_index] = group_virial_radius
         virial_velocity[global_group_index] = group_virial_velocity
@@ -448,7 +461,7 @@ def allocate_galaxy_groups(
         mhalo_negerr_2sigma[global_group_index] = median - p2_5
 
         mhalo_pdf_bins[global_group_index, :], mhalo_pdf[global_group_index, :] = (
-            _generate_mhalo_pdf(tree_predictions)
+            generate_mhalo_pdf(tree_predictions)
         )
 
         group_id_counter += 1
@@ -457,7 +470,7 @@ def allocate_galaxy_groups(
     _logger.info(
         "All galaxies assigned to groups. Writing output to %s", output_data_path
     )
-    _save_output_file(
+    save_output_file(
         output_filename=output_data_path,
         data=data,
         group_id=group_id,

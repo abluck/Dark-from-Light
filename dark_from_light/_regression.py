@@ -230,7 +230,7 @@ def _group_regression_input_pdf(
     return out
 
 
-def _get_group_regression_input(
+def get_group_regression_input(
     mmg_data: dict[str, np.ndarray],
     group_data: dict[str, np.ndarray],
     group_count_estimate: int,
@@ -264,7 +264,7 @@ def _get_group_regression_input(
         )
 
 
-def _estimate_group_halo_mass(
+def estimate_group_halo_mass(
     group_regression_input: Float[np.ndarray, "num_montecarlo 4"],
     model: SingleRegressionModel | HybridRegressionModel,
 ) -> tuple[float, Float[np.ndarray, " dim"]]:

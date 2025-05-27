@@ -72,7 +72,7 @@ def _cdf_generator(
     return bins, cdf
 
 
-def _add_mass_cdf(data: dict[str, np.ndarray]) -> None:
+def add_mass_cdf(data: dict[str, np.ndarray]) -> None:
     """
     Adds the cumulative distribution function (CDF)
     of stellar mass to teh data dictionary.
@@ -161,7 +161,7 @@ def _assymetric_gaussian_draw(
     return _inverse_sampler(bins, cdf, num_samples, rng) + loc
 
 
-def _generate_mhalo_pdf(
+def generate_mhalo_pdf(
     tree_predictions: Float[np.ndarray, " dim"], num_bins: int = 80
 ) -> tuple[Float[np.ndarray, " num_bins"], Float[np.ndarray, " num_bins"]]:
     """
