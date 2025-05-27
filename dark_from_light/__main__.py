@@ -1,4 +1,6 @@
-import logging
+from fire import Fire
+
+from . import allocate_galaxy_groups
 
 
-_logger = logging.getLogger(__name__)
+Fire(allocate_galaxy_groups)
