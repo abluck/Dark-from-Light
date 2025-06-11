@@ -19,9 +19,9 @@ classifiers = [
 dependencies = ["joblib>=1.5.0", "scikit-learn==1.5.1", "numpy>=1.26.4", "astropy>=7.0.1", "tqdm>=4.67.1", "jaxtyping>=0.3.2"]
 description = "A ML-based galaxy group finder and dark matter halo mass estimator for MOONRISE-type data large datasets."
 keywords = ["halo-mass", "group-finder", "galaxy-groups", "random-forest", "astro-ML"]
-# license = {file = "LICENSE"}
+license = {file = "LICENSE"}
 name = "dark-from-light"
-# readme = "README.md"
+readme = "README.md"
 requires-python = ">=3.11"
 urls = {repository = "https://github.com/abluck/Dark-from-Light"}
 version = "0.1.0"
